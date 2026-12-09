@@ -148,7 +148,7 @@ Always append sweep data to `ops/ledgers/big_bank_database.json` — that is the
 **Run locally:**
 ```
 cd apps/zo-super-server
-export ZO_SUPER_SERVER_TOKEN=<your-unique-token>
+export ZO_SUPER_SERVER_TOKEN="replace-with-a-unique-token"
 uvicorn main:app --host "${ZO_SUPER_SERVER_HOST:-0.0.0.0}" --port "${ZO_SUPER_SERVER_PORT:-8000}"
 ```
 
