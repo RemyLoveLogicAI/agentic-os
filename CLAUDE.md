@@ -16,6 +16,8 @@ The **current proof slice** is the CAR Kernel (`src/metropolis/car-kernel/`) plu
 
 Python agents run under `docker/docker-compose.yml` with `restart: on-failure`. `spec-pack/repo-layout.md` defines the target topology (note: `spec-pack/` serves as the docs directory — that file refers to it as `docs/`, but the actual directory is `spec-pack/`).
 
+Agent environment variables are templated in `.env.example` — copy it to `.env` and fill in secrets before running anything locally. Never commit `.env`, `*.pem`, or `*.key` files.
+
 ## Canonical Reading Order
 
 Start here to understand the system:
@@ -79,6 +81,16 @@ These principles govern all design and implementation decisions:
 
 ```
 agentic-os/
+├── .env.example       # Canonical env var template for the agent stack
+├── .claude/           # ECC-generated agent config (do not edit manually)
+│   ├── ecc-tools.json
+│   ├── identity.json  # technical / Python / detailed verbosity
+│   ├── skills/agentic-os/SKILL.md   # commit conventions, code style
+│   └── homunculus/instincts/inherited/agentic-os-instincts.yaml
+├── .agents/           # ECC skill mirror for other agent clients
+│   └── skills/agentic-os/SKILL.md
+├── .codex/            # OpenAI Codex agent config
+├── .devin/            # Devin agent config
 ├── package.json       # npm scripts: typecheck, build:car, example:car
 ├── tsconfig.json      # TypeScript compiler config
 ├── _docs/             # Dependency notes and scratch docs
@@ -88,17 +100,20 @@ agentic-os/
 │   ├── social_content/
 │   └── microsaas_factory/
 ├── apps/
-│   └── zo-super-server/   # Python MCP server
+│   └── zo-super-server/   # FastAPI MCP/SSE gateway (Python)
 ├── docker/            # Dockerfile.agent, docker-compose.yml (restart: on-failure)
 ├── holaos/            # Runbooks, memory, skills, workspaces
+│   ├── skills/
+│   │   └── skill-registry.json   # Third-party skill catalog (v1.0.0)
+│   └── workspaces/               # Per-agent workspace configs
 ├── ops/
 │   ├── ledgers/       # Append-only JSON ledgers
 │   │   ├── big_bank_database.json              # Canonical research sweep database
 │   │   ├── big_bank_database_append_*.json     # Dated append files
 │   │   └── storage_migration.json              # Mac Mini → external SSD migration log
 │   └── runbooks/
-├── research/          # Research sweep outputs
-│   ├── *.md           # Markdown sweep reports (see naming patterns below)
+├── research/          # Research sweep outputs and strategic reports
+│   ├── *.md           # Markdown sweep and council reports (see naming patterns below)
 │   ├── big_bank_database.json      # Optional copy of ops/ledgers/big_bank_database.json (may lag)
 │   ├── night-sweeps/               # Night sweep markdown reports
 │   ├── big_bank_night_sweeps/      # Night sweep JSON outputs
@@ -115,6 +130,80 @@ agentic-os/
 ```
 
 Always append sweep data to `ops/ledgers/big_bank_database.json` — that is the canonical ledger. **Note:** as of this writing the file has a JSON parse error around line 827; repair the malformed JSON before appending. `research/big_bank_database.json` is an optional manual copy that may lag behind and should not be used as an append target.
+
+## Zo Super Server
+
+`apps/zo-super-server/` is a minimal FastAPI gateway scaffold. MCP JSON-RPC and persistent SSE streaming are not yet implemented.
+
+**Endpoints:**
+- `GET /` — health check
+- `POST /api/mcp` — authenticated JSON echo; returns `{"received": <body>, "status": "ok"}`. Does not implement MCP JSON-RPC yet. Requires `Authorization: Bearer <token>` or `X-API-Token: <token>`
+- `GET /sse` — one-shot Server-Sent Events health ping; emits one keepalive event then closes. Tool output is not currently streamed.
+
+**Environment variables:**
+- `ZO_SUPER_SERVER_HOST` — bind host (default `0.0.0.0`)
+- `ZO_SUPER_SERVER_PORT` — bind port (default `8000`)
+- `ZO_SUPER_SERVER_TOKEN` — shared secret for Bearer/X-API-Token auth (defaults to `changeme` if unset — always set a unique value before exposing the server on a network)
+
+**Run locally:**
+```
+cd apps/zo-super-server
+export ZO_SUPER_SERVER_TOKEN="replace-with-a-unique-token"
+uvicorn main:app --host "${ZO_SUPER_SERVER_HOST:-0.0.0.0}" --port "${ZO_SUPER_SERVER_PORT:-8000}"
+```
+
+See `apps/zo-super-server/README.md` for the full endpoint reference.
+
+## Agent Environment Variables
+
+`.env.example` is the canonical reference for all environment variables consumed by the agent stack. Copy it to `.env` before running agents locally.
+
+Key variables:
+
+| Variable | Purpose |
+|---|---|
+| `ANTHROPIC_API_KEY` | LLM inference |
+| `CHECKPOINT_BACKEND` | `memory` (local dev) or `dynamodb` (production) |
+| `LANGGRAPH_CHECKPOINT_TABLE` | DynamoDB table name when using `dynamodb` backend |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_DEFAULT_REGION` | AWS credentials for DynamoDB checkpointing |
+| `MEMORY_ROOT` | Root path for file-backed memory |
+| `MUSASHI_API_KEY` | Musashi prediction markets skill |
+| `FIRECRAWL_API_KEY` | Firecrawl browser automation skill |
+| `FAL_KEY` | Fal.ai image/video generation (planned; not yet wired into agents) |
+| `TYPEFULLY_API_KEY` | Social content publishing (planned; social agent currently only logs a scheduling message) |
+| `REPLICATE_API_TOKEN` | Replicate model inference (planned; not yet wired into agents) |
+| `CLOUDFLARE_*` | Cloudflare R2 / Workers |
+| `COINBASE_*` | Coinbase x402 USDC billing (planned; microsaas agent logs deployment but does not bill) |
+| `SENTRY_DSN` | Error tracking (planned; Sentry is not yet initialized in agent code) |
+
+**Never commit `.env`, `*.pem`, or `*.key` files.** The `.gitignore` excludes them.
+
+## ECC-Generated Agent Config
+
+The `.claude/`, `.agents/`, and `.codex/` directories were generated by **ECC Tools** (2026-08-27) from an automated analysis of the repo's commit history and code style. **Do not edit these files manually** — they are regenerated by ECC when the repo evolves. (`.devin/skills/task-manager/SKILL.md` predates ECC and is not ECC-managed; it can be edited directly.)
+
+**What they encode** (from `.claude/identity.json` and `.claude/skills/agentic-os/SKILL.md`):
+
+- **Identity:** technical user, Python primary domain, detailed verbosity, code comments on
+- **Code style:** PascalCase classes, `SCREAMING_SNAKE_CASE` constants, relative imports within packages, named exports
+- **Commit conventions:** conventional commits — `feat:` and `fix:` prefixes (ECC-encoded); `chore:`, `docs:`, `refactor:` are also used by repository policy; average message length ~67 characters
+
+**Instincts** (from `.claude/homunculus/instincts/inherited/agentic-os-instincts.yaml`):
+- Conventional commit format (confidence 0.85)
+- Commit message length ~67 chars (confidence 0.60)
+
+The `.agents/skills/agentic-os/SKILL.md` file mirrors the Claude-specific skill for Codex. Use the commit conventions encoded here on all new commits to this repo.
+
+## HolaOS Skill Registry
+
+`holaos/skills/skill-registry.json` catalogs third-party skills available to agents in this workspace. Version 1.0.0, sourced from VoltAgent/awesome-agent-skills.
+
+**Featured skills** (3 of 13 registered; see registry for full list):
+- `musashi/musashi-api` — prediction markets API
+- `coinbase/monetize-service` — USDC x402 micropayment billing
+- `firecrawl/firecrawl-build-interact` — browser automation and web scraping
+
+`holaos/workspaces/` contains per-agent workspace configs (tool permissions, memory settings, skill bindings). Read these before wiring a new agent into HolaOS.
 
 ## Research Sweep Convention
 
@@ -137,6 +226,9 @@ Use `YYYY-MM-DD-{sweep-type}-sweep.md` for new sweeps. Subdirectory outputs go t
 - Report format (some dated append files): top-level `"report_meta"`, `"report_text"`, `"identity"`, and `"stock_movement"` fields
 
 New entries should use the current format. The "Big Bank" alias maps to JPM (JPMorgan Chase & Co., ticker `JPM`, CIK `0000019617`).
+
+**Non-sweep research outputs** also live in `research/`. These use a different naming pattern and are not Big Bank sweeps:
+- `YYYY-MM-DD-model-council-*.md` — Model Council reports: multi-model brainstorm/strategy sessions where several AI models each occupy a "council seat" (e.g., `2026-09-06-model-council-viral-ai-ideas.md`). These are strategic ideation outputs, not financial data sweeps, and are not appended to the JSON ledger.
 
 ## Planned Implementation Structure
 
